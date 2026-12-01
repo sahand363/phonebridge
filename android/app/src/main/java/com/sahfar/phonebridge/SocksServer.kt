@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /**
- * Minimal SOCKS5 server (no auth, CONNECT only).
+ * Minimal SOCKS5 + HTTP proxy on one port (no auth; SOCKS CONNECT, HTTP CONNECT and absolute-URI requests).
  *
  * Every outgoing connection is an ordinary socket of THIS app, so Android
  * routes it through whatever VPN is active, exactly like any other app.
@@ -63,8 +63,15 @@ class SocksServer(private val port: Int, private val lan: Boolean) {
             val inp = DataInputStream(BufferedInputStream(client.getInputStream(), 32 * 1024))
             val out = client.getOutputStream()
 
+            // First byte decides the protocol: 0x05 = SOCKS5, anything else = HTTP proxy
+            // (the Android/Windows Wi-Fi "manual proxy" field only speaks HTTP).
+            val first = inp.readUnsignedByte()
+            if (first != 5) {
+                remote = handleHttp(client, first, inp, out)
+                return
+            }
+
             // greeting: VER NMETHODS METHODS...
-            if (inp.readUnsignedByte() != 5) return
             val nMethods = inp.readUnsignedByte()
             inp.readFully(ByteArray(nMethods))
             out.write(byteArrayOf(5, 0))
@@ -109,6 +116,94 @@ class SocksServer(private val port: Int, private val lan: Boolean) {
             closeQuietly(client)
             Stats.connections.decrementAndGet()
         }
+    }
+
+    /** Reads one CRLF-terminated header line (without CRLF). */
+    private fun readLine(inp: DataInputStream, prefix: Int = -1): String {
+        val sb = StringBuilder()
+        if (prefix >= 0) sb.append(prefix.toChar())
+        while (true) {
+            val b = inp.readUnsignedByte()
+            if (b == '\n'.code) break
+            if (b != '\r'.code) sb.append(b.toChar())
+            if (sb.length > 16 * 1024) throw IOException("header too long")
+        }
+        return sb.toString()
+    }
+
+    /** HTTP proxy: CONNECT tunnels (HTTPS) and absolute-URI requests (plain HTTP). */
+    private fun handleHttp(client: Socket, first: Int, inp: DataInputStream, out: OutputStream): Socket? {
+        val requestLine = readLine(inp, first)
+        val headers = ArrayList<String>()
+        while (true) {
+            val h = readLine(inp)
+            if (h.isEmpty()) break
+            headers.add(h)
+            if (headers.size > 200) throw IOException("too many headers")
+        }
+        val parts = requestLine.split(' ')
+        if (parts.size < 3) { httpError(out, 400, "Bad Request"); return null }
+        val method = parts[0]
+        val target = parts[1]
+        val version = parts[2]
+
+        val host: String
+        val port: Int
+        var path = ""
+        if (method.equals("CONNECT", ignoreCase = true)) {
+            val i = target.lastIndexOf(':')
+            host = (if (i > 0) target.substring(0, i) else target).trim('[', ']')
+            port = if (i > 0) target.substring(i + 1).toIntOrNull() ?: 443 else 443
+        } else {
+            if (!target.startsWith("http://", ignoreCase = true)) { httpError(out, 400, "Bad Request"); return null }
+            val rest = target.substring(7)
+            val slash = rest.indexOf('/').let { if (it < 0) rest.length else it }
+            val authority = rest.substring(0, slash)
+            path = if (slash < rest.length) rest.substring(slash) else "/"
+            val i = authority.lastIndexOf(':')
+            if (i > 0 && !authority.endsWith("]")) {
+                host = authority.substring(0, i).trim('[', ']')
+                port = authority.substring(i + 1).toIntOrNull() ?: 80
+            } else {
+                host = authority.trim('[', ']'); port = 80
+            }
+        }
+
+        val r = Socket()
+        try {
+            r.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+        } catch (e: IOException) {
+            closeQuietly(r)
+            httpError(out, 502, "Bad Gateway")
+            return null
+        }
+        r.tcpNoDelay = true
+
+        if (method.equals("CONNECT", ignoreCase = true)) {
+            out.write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray(Charsets.US_ASCII))
+            out.flush()
+        } else {
+            // Forward the request with an origin-form target. Force "Connection: close"
+            // so a keep-alive client can't reuse this tunnel for another host.
+            val sb = StringBuilder()
+            sb.append(method).append(' ').append(path).append(' ').append(version).append("\r\n")
+            for (h in headers) {
+                val name = h.substringBefore(':').trim().lowercase()
+                if (name == "proxy-connection" || name == "proxy-authorization" ||
+                    name == "connection" || name == "keep-alive") continue
+                sb.append(h).append("\r\n")
+            }
+            sb.append("Connection: close\r\n\r\n")
+            r.getOutputStream().apply { write(sb.toString().toByteArray(Charsets.ISO_8859_1)); flush() }
+        }
+        client.soTimeout = 0
+        relay(client, inp, r)
+        return r
+    }
+
+    private fun httpError(out: OutputStream, code: Int, msg: String) {
+        out.write("HTTP/1.1 $code $msg\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+        out.flush()
     }
 
     private fun reply(out: OutputStream, code: Int) {

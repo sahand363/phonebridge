@@ -211,7 +211,7 @@ class MainActivity : Activity() {
 
         lanHint.text = if (lanSwitch.isChecked) {
             val ip = lanIp()
-            if (ip != null) "Other devices: SOCKS5 proxy  $ip : ${BridgeService.PORT}"
+            if (ip != null) "Other devices: proxy (SOCKS5/HTTP)  $ip : ${BridgeService.PORT}"
             else "Turn on the hotspot, then use this phone's IP, port ${BridgeService.PORT}"
         } else "Off: only the USB-connected computer can use it"
     }
