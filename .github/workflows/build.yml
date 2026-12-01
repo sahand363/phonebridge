@@ -1,0 +1,80 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Build APK
+        working-directory: android
+        run: gradle --no-daemon assembleRelease
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk PhoneBridge.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: PhoneBridge.apk
+
+  windows:
+    needs: android
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+      - name: Build exe
+        working-directory: windows
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force target/release/examples | Out-Null
+          cargo build --release
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+      - name: Package (exe + wintun + adb + apk)
+        shell: pwsh
+        run: |
+          $dist = "dist/PhoneBridge"
+          New-Item -ItemType Directory -Force "$dist/adb" | Out-Null
+          Copy-Item windows/target/release/PhoneBridge.exe $dist/
+          Copy-Item PhoneBridge.apk $dist/
+
+          Invoke-WebRequest https://www.wintun.net/builds/wintun-0.14.1.zip -OutFile wintun.zip
+          Expand-Archive wintun.zip -DestinationPath wintun
+          Copy-Item wintun/wintun/bin/amd64/wintun.dll $dist/
+
+          Invoke-WebRequest https://dl.google.com/android/repository/platform-tools-latest-windows.zip -OutFile pt.zip
+          Expand-Archive pt.zip -DestinationPath pt
+          Copy-Item pt/platform-tools/adb.exe, pt/platform-tools/AdbWinApi.dll, pt/platform-tools/AdbWinUsbApi.dll "$dist/adb/"
+
+          Compress-Archive -Path $dist -DestinationPath dist/PhoneBridge-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhoneBridge-windows-x64
+          path: dist/PhoneBridge-windows-x64.zip
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/PhoneBridge-windows-x64.zip
+            PhoneBridge.apk
