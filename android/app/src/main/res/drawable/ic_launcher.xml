@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark disc with a green "link" glyph: phone -> computer. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#0E0F13" android:pathData="M54,4a50,50 0,1 1,0 100a50,50 0,1 1,0 -100z" />
+    <path android:strokeColor="#34D399" android:strokeWidth="6" android:fillColor="#00000000"
+        android:strokeLineCap="round"
+        android:pathData="M40,40 L40,68 M68,40 L68,68 M40,54 L68,54" />
+    <path android:fillColor="#34D399" android:pathData="M40,30a6,6 0,1 1,0 12a6,6 0,1 1,0 -12z M68,66a6,6 0,1 1,0 12a6,6 0,1 1,0 -12z" />
+</vector>

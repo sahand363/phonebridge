@@ -1,0 +1,30 @@
+[package]
+name = "phonebridge"
+version = "0.1.0"
+edition = "2021"
+description = "PhoneBridge for Windows: one button to use your Android phone's internet (after its VPN) over USB."
+license = "MIT"
+repository = "https://github.com/sahand363/phonebridge"
+
+[[bin]]
+name = "PhoneBridge"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.32"
+egui = "0.32"
+log = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net"] }
+# tun2proxy: Wintun adapter + userspace TCP/IP stack -> SOCKS5. Virtual DNS
+# (names are resolved on the phone, through its VPN) and udpgw (UDP over the
+# same TCP link, so games / QUIC / calls work over adb forward).
+tun2proxy = { version = "0.8.7", default-features = false, features = ["udpgw"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
