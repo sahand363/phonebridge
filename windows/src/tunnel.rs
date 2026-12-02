@@ -89,6 +89,10 @@ impl Tunnel {
             tunnel.stop();
             return Err("The network adapter did not come up.".into());
         }
+        // A previous run that was killed (End task, crash) can leave the adapter
+        // and its routes behind; adding them again fails with "The object
+        // already exists". Clear them first, and treat "exists" as success.
+        remove_routes();
         let steps: [&[&str]; 3] = [
             &["interface", "ipv4", "add", "route", "0.0.0.0/1", crate::ADAPTER, TUN_GATEWAY, "metric=1", "store=active"],
             &["interface", "ipv4", "add", "route", "128.0.0.0/1", crate::ADAPTER, TUN_GATEWAY, "metric=1", "store=active"],
@@ -99,6 +103,12 @@ impl Tunnel {
             let mut last = Ok(());
             for _ in 0..12 {
                 last = netsh(step);
+                if let Err(e) = &last {
+                    let l = e.to_lowercase();
+                    if l.contains("already exists") || l.contains("object exists") {
+                        last = Ok(());
+                    }
+                }
                 if last.is_ok() {
                     break;
                 }
@@ -119,6 +129,7 @@ impl Tunnel {
     }
 
     pub fn stop(&mut self) {
+        remove_routes();
         self.token.cancel();
         if let Some(t) = self.thread.take() {
             // tun2proxy force-exits within ~2 s; don't hang the UI longer.
@@ -134,6 +145,14 @@ impl Tunnel {
 impl Drop for Tunnel {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Removes our split-default routes if they exist (errors ignored).
+pub fn remove_routes() {
+    for prefix in ["0.0.0.0/1", "128.0.0.0/1"] {
+        let _ = netsh(&["interface", "ipv4", "delete", "route", prefix, crate::ADAPTER, TUN_GATEWAY]);
+        let _ = netsh(&["interface", "ipv4", "delete", "route", prefix, crate::ADAPTER]);
     }
 }
 

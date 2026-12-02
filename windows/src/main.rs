@@ -21,6 +21,9 @@ fn main() -> eframe::Result<()> {
     if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
         let _ = std::env::set_current_dir(dir);
     }
+    // Leftovers from a run that was killed (End task / crash) would otherwise
+    // keep sending all traffic into a dead adapter.
+    tunnel::remove_routes();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("PhoneBridge")
