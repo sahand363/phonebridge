@@ -2,8 +2,9 @@
 //!
 //! Connect: find phone -> (install app) -> start phone app -> adb forward ->
 //! check the phone proxy answers -> Wintun + routes -> look up public IP.
-//! While connected, a watchdog drops the tunnel as soon as the phone or its
-//! app goes away, so the PC never sits on a dead default route.
+//! While connected, a watchdog first tries to heal (re-forward, restart the
+//! phone app); if that fails it drops the tunnel so the PC never sits on a dead
+//! default route, and the controller keeps retrying until the user taps Stop.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -19,7 +20,21 @@ pub enum Phase {
     Idle,
     Working(String),
     Connected,
+    #[allow(dead_code)]
     Error(String),
+    /// Lost or failed; trying again automatically until the user stops it.
+    Retrying(String),
+}
+
+/// Seconds to wait before retry number n (1-based): quick at first, then
+/// once a minute.
+fn retry_delay(n: u32) -> u64 {
+    match n {
+        1 => 5,
+        2 => 15,
+        3 => 30,
+        _ => 60,
+    }
 }
 
 pub struct State {
@@ -58,28 +73,51 @@ impl Controller {
         let generation = self.generation.clone();
         set(&state, Phase::Working("Looking for your phone…".into()));
         std::thread::spawn(move || {
-            let result = connect_flow(&state, &tunnel);
-            let current = *generation.lock().unwrap() == gen;
-            match result {
-                Ok(serial) if current => {
-                    set(&state, Phase::Connected);
-                    let st = state.clone();
-                    std::thread::spawn(move || {
-                        let ip = crate::ipinfo::lookup();
-                        st.lock().unwrap().public_ip = ip;
-                    });
-                    watchdog(serial, state, tunnel, generation, gen);
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    if let Some(mut t) = tunnel.lock().unwrap().take() {
-                        t.stop();
+            let alive = |generation: &Arc<Mutex<u64>>| *generation.lock().unwrap() == gen;
+            let mut attempt: u32 = 0;
+            loop {
+                let reason = match connect_flow(&state, &tunnel) {
+                    Ok(serial) => {
+                        if !alive(&generation) {
+                            return;
+                        }
+                        attempt = 0;
+                        set(&state, Phase::Connected);
+                        let st = state.clone();
+                        std::thread::spawn(move || {
+                            let ip = crate::ipinfo::lookup();
+                            st.lock().unwrap().public_ip = ip;
+                        });
+                        match watchdog(&serial, &state, &tunnel, &generation, gen) {
+                            Some(r) => r,
+                            None => return, // user disconnected or reconnected
+                        }
                     }
-                    adb::remove_forward(PHONE_PORT);
-                    if current {
-                        set(&state, Phase::Error(e));
-                    }
+                    Err(e) => e,
+                };
+                if let Some(mut t) = tunnel.lock().unwrap().take() {
+                    t.stop();
                 }
+                adb::remove_forward(PHONE_PORT);
+                if !alive(&generation) {
+                    return;
+                }
+                state.lock().unwrap().public_ip = None;
+
+                attempt += 1;
+                let mut left = retry_delay(attempt);
+                while left > 0 {
+                    if !alive(&generation) {
+                        return;
+                    }
+                    set(&state, Phase::Retrying(format!("{reason}\nRetrying in {left}s…")));
+                    std::thread::sleep(Duration::from_secs(1));
+                    left -= 1;
+                }
+                if !alive(&generation) {
+                    return;
+                }
+                set(&state, Phase::Working("Reconnecting…".into()));
             }
         });
     }
@@ -135,6 +173,8 @@ fn connect_flow(state: &Arc<Mutex<State>>, tunnel: &Arc<Mutex<Option<Tunnel>>>) 
         adb::install(&serial, &apk).map_err(|e| format!("Could not install the phone app: {e}"))?;
     }
 
+    adb::keep_alive(&serial);
+
     set(state, Phase::Working(format!("Linking to {model}…")));
     adb::forward(&serial, PHONE_PORT).map_err(|e| format!("adb forward failed: {e}"))?;
 
@@ -173,43 +213,46 @@ fn phone_proxy_ok() -> bool {
     s.read_exact(&mut buf).is_ok() && buf == [5, 0]
 }
 
+/// Watches a live connection. Returns None when the user disconnected or
+/// reconnected, or Some(reason) when the connection is lost for good.
 fn watchdog(
-    serial: String,
-    state: Arc<Mutex<State>>,
-    tunnel: Arc<Mutex<Option<Tunnel>>>,
-    generation: Arc<Mutex<u64>>,
+    serial: &str,
+    state: &Arc<Mutex<State>>,
+    tunnel: &Arc<Mutex<Option<Tunnel>>>,
+    generation: &Arc<Mutex<u64>>,
     gen: u64,
-) {
+) -> Option<String> {
     let mut misses = 0;
     loop {
         std::thread::sleep(Duration::from_secs(2));
         if *generation.lock().unwrap() != gen {
-            return; // user disconnected or reconnected
+            return None;
         }
         let exited = tunnel.lock().unwrap().as_ref().and_then(|t| t.exited());
-        let problem = if let Some(reason) = exited {
-            Some(format!("Connection stopped: {reason}"))
-        } else if !adb::is_present(&serial) {
-            Some("Phone disconnected.".to_string())
-        } else if !phone_proxy_ok() {
-            misses += 1;
-            (misses >= 3).then(|| "The phone app stopped. Open PhoneBridge on the phone.".to_string())
-        } else {
+        if let Some(reason) = exited {
+            return Some(format!("Connection stopped: {reason}"));
+        }
+        if !adb::is_present(serial) {
+            return Some("Phone disconnected.".to_string());
+        }
+        if phone_proxy_ok() {
+            if misses > 0 {
+                set(state, Phase::Connected);
+            }
             misses = 0;
-            None
-        };
-        if let Some(msg) = problem {
-            if *generation.lock().unwrap() != gen {
-                return;
-            }
-            if let Some(mut t) = tunnel.lock().unwrap().take() {
-                t.stop();
-            }
-            adb::remove_forward(PHONE_PORT);
-            let mut s = state.lock().unwrap();
-            s.phase = Phase::Error(msg);
-            s.public_ip = None;
-            return;
+            continue;
+        }
+        misses += 1;
+        // The phone (or its battery saver) killed the app: keep the tunnel,
+        // re-link and reopen the app, and give it a few seconds to come back.
+        if misses == 2 || misses == 5 {
+            set(state, Phase::Working("Phone app stopped, restarting it…".into()));
+            let _ = adb::forward(serial, PHONE_PORT);
+            adb::keep_alive(serial);
+            let _ = adb::start_app(serial);
+        }
+        if misses >= 8 {
+            return Some("The phone app stopped and could not be restarted.".to_string());
         }
     }
 }

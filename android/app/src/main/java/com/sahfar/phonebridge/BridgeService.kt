@@ -50,8 +50,11 @@ class BridgeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val lan = intent?.getBooleanExtra(EXTRA_LAN, false)
-            ?: getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getBoolean(MainActivity.PREF_LAN, false)
+        // Started by the app with an explicit choice, or by the system / adb
+        // (`am start-foreground-service`, restricted to the shell via the DUMP
+        // permission in the manifest) without one: then use the saved choice.
+        val lan = if (intent?.hasExtra(EXTRA_LAN) == true) intent.getBooleanExtra(EXTRA_LAN, false)
+            else getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getBoolean(MainActivity.PREF_LAN, false)
         goForeground(lan)
 
         server?.stop()
@@ -75,6 +78,20 @@ class BridgeService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Some phones stop the service when the app is swiped from Recents.
+        // Ask to be started again a moment later.
+        try {
+            val restart = Intent(applicationContext, BridgeService::class.java).putExtra(EXTRA_LAN, lanEnabled)
+            val flags = PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+            val pi = if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(this, 1, restart, flags)
+                     else PendingIntent.getService(this, 1, restart, flags)
+            val am = getSystemService(ALARM_SERVICE) as android.app.AlarmManager
+            am.set(android.app.AlarmManager.ELAPSED_REALTIME, android.os.SystemClock.elapsedRealtime() + 1500, pi)
+        } catch (_: Exception) {}
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

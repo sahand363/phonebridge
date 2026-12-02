@@ -105,9 +105,29 @@ pub fn install(serial: &str, apk: &std::path::Path) -> Result<(), String> {
 }
 
 /// Opens the phone app with autostart, which starts its proxy service.
+/// Starts the phone's proxy service directly (works with the screen locked),
+/// then also opens the app, which starts it on phones where that is refused.
 pub fn start_app(serial: &str) -> Result<(), String> {
+    let service = format!("{PACKAGE}/.BridgeService");
+    let svc = run_on(serial, &["shell", "am", "start-foreground-service", "-n", &service])
+        .or_else(|_| run_on(serial, &["shell", "am", "startservice", "-n", &service]));
     let component = format!("{PACKAGE}/.MainActivity");
-    run_on(serial, &["shell", "am", "start", "-n", &component, "--ez", "autostart", "true"]).map(|_| ())
+    let act = run_on(serial, &["shell", "am", "start", "-n", &component, "--ez", "autostart", "true"]);
+    match (svc, act) {
+        (Err(_), Err(e)) => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Asks Android (through adb's shell privileges) not to put the phone app to
+/// sleep or kill it in the background: battery-optimisation whitelist,
+/// background-run app-op, and the "active" standby bucket. Best effort: some
+/// commands don't exist on older Android versions or OEM builds.
+pub fn keep_alive(serial: &str) {
+    let _ = run_on(serial, &["shell", "dumpsys", "deviceidle", "whitelist", &format!("+{PACKAGE}")]);
+    let _ = run_on(serial, &["shell", "cmd", "appops", "set", PACKAGE, "RUN_ANY_IN_BACKGROUND", "allow"]);
+    let _ = run_on(serial, &["shell", "cmd", "appops", "set", PACKAGE, "RUN_IN_BACKGROUND", "allow"]);
+    let _ = run_on(serial, &["shell", "am", "set-standby-bucket", PACKAGE, "active"]);
 }
 
 pub fn forward(serial: &str, port: u16) -> Result<(), String> {

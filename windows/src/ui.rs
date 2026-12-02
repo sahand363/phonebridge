@@ -88,6 +88,7 @@ impl eframe::App for App {
                         Phase::Idle | Phase::Error(_) => (IDLE, "CONNECT"),
                         Phase::Working(_) => (WORK, "…"),
                         Phase::Connected => (ACCENT, "CONNECTED"),
+                        Phase::Retrying(_) => (WORK, "RETRYING"),
                     };
                     let hover = resp.hovered() && !matches!(phase, Phase::Working(_));
                     // soft halo
@@ -117,13 +118,17 @@ impl eframe::App for App {
                     } else {
                         p.circle_filled(c - Vec2::new(0.0, 26.0), 7.0, color);
                         p.text(c + Vec2::new(0.0, 10.0), Align2::CENTER_CENTER, label, FontId::proportional(17.0), TEXT);
-                        let sub = if phase == Phase::Connected { "tap to disconnect" } else { "tap to start" };
+                        let sub = match phase {
+                            Phase::Connected => "tap to disconnect",
+                            Phase::Retrying(_) => "tap to stop",
+                            _ => "tap to start",
+                        };
                         p.text(c + Vec2::new(0.0, 34.0), Align2::CENTER_CENTER, sub, FontId::proportional(11.5), MUTED);
                     }
                     if resp.clicked() {
                         match phase {
                             Phase::Idle | Phase::Error(_) => self.ctl.connect(),
-                            Phase::Connected => self.ctl.disconnect(),
+                            Phase::Connected | Phase::Retrying(_) => self.ctl.disconnect(),
                             Phase::Working(_) => {}
                         }
                     }
@@ -142,6 +147,7 @@ impl eframe::App for App {
                             ACCENT,
                         ),
                         Phase::Error(e) => (e.clone(), ERROR),
+                        Phase::Retrying(m) => (m.clone(), WORK),
                     };
                     ui.label(RichText::new(status).size(13.5).color(status_color));
 
