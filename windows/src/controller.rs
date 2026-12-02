@@ -213,6 +213,44 @@ fn phone_proxy_ok() -> bool {
     s.read_exact(&mut buf).is_ok() && buf == [5, 0]
 }
 
+/// End-to-end check: through the phone proxy (and so the phone's VPN), fetch
+/// Google's connectivity-check page and expect "204". Catches the case where
+/// the phone app answers but nothing actually gets through.
+fn internet_ok() -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], PHONE_PORT));
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else { return false };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
+    let host = b"connectivitycheck.gstatic.com";
+    let mut req = vec![5, 1, 0, 5, 1, 0, 3, host.len() as u8];
+    req.extend_from_slice(host);
+    req.extend_from_slice(&80u16.to_be_bytes());
+    if s.write_all(&req).is_err() {
+        return false;
+    }
+    let mut greet = [0u8; 2];
+    let mut rep = [0u8; 10];
+    if s.read_exact(&mut greet).is_err() || greet != [5, 0] {
+        return false;
+    }
+    if s.read_exact(&mut rep).is_err() || rep[1] != 0 {
+        return false;
+    }
+    let http = b"GET /generate_204 HTTP/1.1\r\nHost: connectivitycheck.gstatic.com\r\nConnection: close\r\n\r\n";
+    if s.write_all(http).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 64];
+    let mut got = 0;
+    while got < 12 {
+        match s.read(&mut buf[got..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => got += n,
+        }
+    }
+    String::from_utf8_lossy(&buf[..got]).contains(" 204")
+}
+
 /// Watches a live connection. Returns None when the user disconnected or
 /// reconnected, or Some(reason) when the connection is lost for good.
 fn watchdog(
@@ -223,8 +261,11 @@ fn watchdog(
     gen: u64,
 ) -> Option<String> {
     let mut misses = 0;
+    let mut tick: u32 = 0;
+    let mut net_fails = 0;
     loop {
         std::thread::sleep(Duration::from_secs(2));
+        tick += 1;
         if *generation.lock().unwrap() != gen {
             return None;
         }
@@ -240,6 +281,33 @@ fn watchdog(
                 set(state, Phase::Connected);
             }
             misses = 0;
+            // Every ~20s (every ~6s while failing) check that traffic really
+            // gets through. The phone app can answer while its network or the
+            // VPN behind it has silently stalled (often after the phone sleeps).
+            let every = if net_fails > 0 { 3 } else { 10 };
+            if tick % every == 0 {
+                if internet_ok() {
+                    if net_fails > 0 {
+                        set(state, Phase::Connected);
+                    }
+                    net_fails = 0;
+                } else {
+                    net_fails += 1;
+                    if net_fails == 2 {
+                        set(state, Phase::Working("No internet through the phone, waking it…".into()));
+                        adb::wake(serial);
+                        adb::keep_alive(serial);
+                    }
+                    if net_fails >= 5 {
+                        // Same as the manual fix: drop everything and connect again.
+                        adb::wake(serial);
+                        return Some("No internet through the phone. Reconnecting.".to_string());
+                    }
+                }
+            }
+            if *generation.lock().unwrap() != gen {
+                return None;
+            }
             continue;
         }
         misses += 1;

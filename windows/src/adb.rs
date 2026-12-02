@@ -130,6 +130,12 @@ pub fn keep_alive(serial: &str) {
     let _ = run_on(serial, &["shell", "am", "set-standby-bucket", PACKAGE, "active"]);
 }
 
+/// Turns the phone screen on (like pressing the power button). Waking the
+/// phone often brings a stalled VPN / network back.
+pub fn wake(serial: &str) {
+    let _ = run_on(serial, &["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
+}
+
 pub fn forward(serial: &str, port: u16) -> Result<(), String> {
     let spec = format!("tcp:{port}");
     run_on(serial, &["forward", &spec, &spec]).map(|_| ())

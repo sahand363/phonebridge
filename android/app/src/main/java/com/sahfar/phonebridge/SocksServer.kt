@@ -9,6 +9,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
@@ -31,6 +32,8 @@ class SocksServer(private val port: Int, private val lan: Boolean) {
     companion object {
         const val UDPGW_PORT = 7300
         private const val CONNECT_TIMEOUT_MS = 10_000
+        private const val POLL_MS = 30_000
+        private const val IDLE_MS = 5 * 60_000L
     }
 
     @Volatile private var server: ServerSocket? = null
@@ -211,25 +214,44 @@ class SocksServer(private val port: Int, private val lan: Boolean) {
         out.flush()
     }
 
+    /**
+     * Copies both ways until both sides are done. A connection that moves no
+     * bytes in either direction for IDLE_MS is closed: when the VPN reconnects
+     * or the phone sleeps, sockets can die silently and would otherwise pile up
+     * forever (and the PC would end up "connected" with nothing working).
+     */
     private fun relay(client: Socket, clientIn: InputStream, remote: Socket) {
+        val last = AtomicLong(System.currentTimeMillis())
+        try {
+            client.keepAlive = true
+            remote.keepAlive = true
+            client.soTimeout = POLL_MS
+            remote.soTimeout = POLL_MS
+        } catch (_: IOException) {}
         val upstream = thread(name = "socks-up", isDaemon = true) {
-            pump(clientIn, remote.getOutputStream(), Stats.up)
+            pump(clientIn, remote.getOutputStream(), Stats.up, last)
             try { remote.shutdownOutput() } catch (_: IOException) {}
         }
-        pump(remote.getInputStream(), client.getOutputStream(), Stats.down)
+        pump(remote.getInputStream(), client.getOutputStream(), Stats.down, last)
         try { client.shutdownOutput() } catch (_: IOException) {}
         upstream.join(60_000)
     }
 
-    private fun pump(from: InputStream, to: OutputStream, counter: AtomicLong) {
+    private fun pump(from: InputStream, to: OutputStream, counter: AtomicLong, last: AtomicLong) {
         val buf = ByteArray(32 * 1024)
         try {
             while (true) {
-                val n = from.read(buf)
+                val n = try {
+                    from.read(buf)
+                } catch (_: SocketTimeoutException) {
+                    if (System.currentTimeMillis() - last.get() > IDLE_MS) break
+                    continue
+                }
                 if (n < 0) break
                 to.write(buf, 0, n)
                 to.flush()
                 counter.addAndGet(n.toLong())
+                last.set(System.currentTimeMillis())
             }
         } catch (_: IOException) {}
     }
