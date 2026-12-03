@@ -2,7 +2,9 @@
 //! falling back to adb on PATH). Every call runs without a console window.
 
 use std::path::PathBuf;
-use std::process::Command;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 pub const PACKAGE: &str = "com.sahfar.phonebridge";
 
@@ -29,24 +31,86 @@ pub fn bundled_apk() -> Option<PathBuf> {
 }
 
 fn run(args: &[&str]) -> Result<String, String> {
+    let secs = if args.contains(&"install") { 180 } else { 20 };
+    run_timeout(args, Duration::from_secs(secs))
+}
+
+/// Runs adb, killing it if it hangs (a wedged USB link can make adb block
+/// forever, which used to freeze the whole connect flow).
+fn run_timeout(args: &[&str], timeout: Duration) -> Result<String, String> {
     let mut cmd = Command::new(adb_path());
-    cmd.args(args);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let out = cmd
-        .output()
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("Could not run adb ({e}). Keep the adb folder next to PhoneBridge.exe."))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    if out.status.success() {
+    let mut so = child.stdout.take();
+    let mut se = child.stderr.take();
+    let t_out = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        if let Some(o) = so.as_mut() {
+            let _ = o.read_to_end(&mut v);
+        }
+        v
+    });
+    let t_err = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        if let Some(e) = se.as_mut() {
+            let _ = e.read_to_end(&mut v);
+        }
+        v
+    });
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("adb {} timed out", args.first().copied().unwrap_or("")));
+            }
+            Err(e) => return Err(format!("adb: {e}")),
+        }
+    };
+    // `adb start-server` can leave a daemon holding the pipes; don't wait on it.
+    let stdout = String::from_utf8_lossy(&join_quick(t_out)).to_string();
+    let stderr = String::from_utf8_lossy(&join_quick(t_err)).to_string();
+    if status.success() {
         Ok(stdout)
     } else {
         Err(format!("{}{}", stdout.trim(), stderr.trim()))
     }
+}
+
+fn join_quick(t: std::thread::JoinHandle<Vec<u8>>) -> Vec<u8> {
+    let start = Instant::now();
+    while !t.is_finished() && start.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if t.is_finished() { t.join().unwrap_or_default() } else { Vec::new() }
+}
+
+/// Kicks the USB link and restarts the adb server: what unplugging and
+/// re-plugging the cable does by hand. Also clears a stale adb.exe left over
+/// from an earlier PhoneBridge run (closing the app does not stop it).
+pub fn reset() {
+    let _ = run_timeout(&["reconnect"], Duration::from_secs(8));
+    let _ = run_timeout(&["reconnect", "offline"], Duration::from_secs(8));
+    std::thread::sleep(Duration::from_secs(2));
+    let _ = run_timeout(&["kill-server"], Duration::from_secs(8));
+    std::thread::sleep(Duration::from_millis(500));
+    let _ = run_timeout(&["start-server"], Duration::from_secs(15));
+}
+
+/// Stops a leftover adb server at startup so each run begins clean.
+pub fn kill_server() {
+    let _ = run_timeout(&["kill-server"], Duration::from_secs(5));
 }
 
 fn run_on(serial: &str, args: &[&str]) -> Result<String, String> {
@@ -58,6 +122,8 @@ fn run_on(serial: &str, args: &[&str]) -> Result<String, String> {
 pub enum DeviceState {
     Ready(String),
     Unauthorized,
+    /// Listed but "offline": the USB link is wedged.
+    Offline,
     None,
 }
 
@@ -67,16 +133,24 @@ pub fn find_device() -> Result<DeviceState, String> {
     let _ = run(&["start-server"]);
     let out = run(&["devices"])?;
     let mut unauthorized = false;
+    let mut offline = false;
     for line in out.lines().skip(1) {
         let mut parts = line.split_whitespace();
         let (Some(serial), Some(state)) = (parts.next(), parts.next()) else { continue };
         match state {
             "device" => return Ok(DeviceState::Ready(serial.to_string())),
             "unauthorized" => unauthorized = true,
+            "offline" => offline = true,
             _ => {}
         }
     }
-    Ok(if unauthorized { DeviceState::Unauthorized } else { DeviceState::None })
+    Ok(if unauthorized {
+        DeviceState::Unauthorized
+    } else if offline {
+        DeviceState::Offline
+    } else {
+        DeviceState::None
+    })
 }
 
 pub fn is_present(serial: &str) -> bool {
@@ -93,18 +167,29 @@ pub fn model(serial: &str) -> String {
         .unwrap_or_else(|| "Android phone".into())
 }
 
-pub fn is_installed(serial: &str) -> bool {
-    run_on(serial, &["shell", "pm", "path", PACKAGE])
-        .map(|s| s.contains("package:"))
-        .unwrap_or(false)
+/// versionName of the installed phone app, if it is installed.
+pub fn installed_version(serial: &str) -> Option<String> {
+    let out = run_on(serial, &["shell", "dumpsys", "package", PACKAGE]).ok()?;
+    out.lines()
+        .find_map(|l| l.trim().strip_prefix("versionName="))
+        .map(|v| v.trim().to_string())
 }
 
+/// Installs or updates the phone app. CI builds are signed with a fresh debug
+/// key, so an update can be refused for a signature mismatch: then uninstall
+/// the old one first.
 pub fn install(serial: &str, apk: &std::path::Path) -> Result<(), String> {
     let apk = apk.to_string_lossy().to_string();
-    run_on(serial, &["install", "-r", &apk]).map(|_| ())
+    match run_on(serial, &["install", "-r", "-d", &apk]) {
+        Ok(_) => Ok(()),
+        Err(e) if e.contains("INCOMPATIBLE") || e.contains("signatures") || e.contains("SIGNATURE") => {
+            let _ = run_on(serial, &["uninstall", PACKAGE]);
+            run_on(serial, &["install", &apk]).map(|_| ())
+        }
+        Err(e) => Err(e),
+    }
 }
 
-/// Opens the phone app with autostart, which starts its proxy service.
 /// Starts the phone's proxy service directly (works with the screen locked),
 /// then also opens the app, which starts it on phones where that is refused.
 pub fn start_app(serial: &str) -> Result<(), String> {

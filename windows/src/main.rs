@@ -12,6 +12,8 @@ pub const PHONE_PORT: u16 = 18181;
 /// Magic udpgw destination: a SOCKS CONNECT to 127.0.0.1:7300 is handled by
 /// the phone app itself as a UDP gateway (UDP carried over the TCP link).
 pub const UDPGW_PORT: u16 = 7300;
+/// App version, the same string the phone app shows (set by CI).
+pub const VERSION: &str = env!("PB_VERSION");
 /// Name of the Wintun adapter.
 pub const ADAPTER: &str = "PhoneBridge";
 
@@ -24,9 +26,11 @@ fn main() -> eframe::Result<()> {
     // Leftovers from a run that was killed (End task / crash) would otherwise
     // keep sending all traffic into a dead adapter.
     tunnel::remove_routes();
+    // An adb server left from an earlier run can be stuck on a dead USB link.
+    std::thread::spawn(adb::kill_server);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("PhoneBridge")
+            .with_title(format!("PhoneBridge {VERSION}"))
             .with_inner_size([360.0, 540.0])
             .with_min_inner_size([320.0, 480.0]),
         ..Default::default()

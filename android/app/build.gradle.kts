@@ -11,8 +11,10 @@ android {
         applicationId = "com.sahfar.phonebridge"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI sets PB_VERSION / PB_BUILD so the phone app and the Windows app
+        // built from the same commit carry the same version.
+        versionCode = (System.getenv("PB_BUILD") ?: "1").toInt()
+        versionName = System.getenv("PB_VERSION")?.removePrefix("v") ?: "0.1.0-dev"
     }
 
     buildTypes {

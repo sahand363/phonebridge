@@ -138,6 +138,9 @@ class MainActivity : Activity() {
         }
         root.addView(text(22f, TEXT, bold = true).apply { text = "PhoneBridge" })
         root.addView(text(13f, MUTED).apply { text = "Share this phone's internet, after its VPN" })
+        root.addView(text(11f, MUTED).apply {
+            text = "v" + try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "?" }
+        })
 
         // big round button
         val size = dp(196)

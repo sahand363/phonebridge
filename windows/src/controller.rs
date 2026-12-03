@@ -41,6 +41,8 @@ pub struct State {
     pub phase: Phase,
     pub phone: Option<String>,
     pub public_ip: Option<(String, String)>,
+    /// Version of the app on the phone, once seen.
+    pub phone_version: Option<String>,
 }
 
 pub struct Controller {
@@ -52,7 +54,7 @@ pub struct Controller {
 impl Controller {
     pub fn new() -> Self {
         Controller {
-            state: Arc::new(Mutex::new(State { phase: Phase::Idle, phone: None, public_ip: None })),
+            state: Arc::new(Mutex::new(State { phase: Phase::Idle, phone: None, public_ip: None, phone_version: None })),
             tunnel: Arc::new(Mutex::new(None)),
             generation: Arc::new(Mutex::new(0)),
         }
@@ -105,6 +107,12 @@ impl Controller {
                 state.lock().unwrap().public_ip = None;
 
                 attempt += 1;
+                // Second failure in a row: kick the USB link / adb server, the
+                // software version of re-plugging the cable.
+                if attempt % 2 == 0 {
+                    set(&state, Phase::Working("Resetting the USB link…".into()));
+                    adb::reset();
+                }
                 let mut left = retry_delay(attempt);
                 while left > 0 {
                     if !alive(&generation) {
@@ -158,6 +166,10 @@ fn connect_flow(state: &Arc<Mutex<State>>, tunnel: &Arc<Mutex<Option<Tunnel>>>) 
         DeviceState::Unauthorized => {
             return Err("Tap \"Allow\" on the USB debugging prompt on your phone, then connect again.".into())
         }
+        DeviceState::Offline => {
+            adb::reset();
+            return Err("The USB link to the phone was stuck. Reset it, trying again.".into());
+        }
         DeviceState::None => {
             return Err("No phone found. Plug it in with USB and turn on USB debugging (Developer options).".into())
         }
@@ -165,13 +177,20 @@ fn connect_flow(state: &Arc<Mutex<State>>, tunnel: &Arc<Mutex<Option<Tunnel>>>) 
     let model = adb::model(&serial);
     state.lock().unwrap().phone = Some(model.clone());
 
-    if !adb::is_installed(&serial) {
-        let Some(apk) = adb::bundled_apk() else {
-            return Err("Install the PhoneBridge app on your phone first.".into());
-        };
-        set(state, Phase::Working(format!("Installing PhoneBridge on {model}…")));
-        adb::install(&serial, &apk).map_err(|e| format!("Could not install the phone app: {e}"))?;
+    let installed = adb::installed_version(&serial);
+    let outdated = installed.as_deref() != Some(crate::VERSION);
+    if outdated {
+        match adb::bundled_apk() {
+            Some(apk) => {
+                let what = if installed.is_some() { "Updating" } else { "Installing" };
+                set(state, Phase::Working(format!("{what} PhoneBridge on {model}…")));
+                adb::install(&serial, &apk).map_err(|e| format!("Could not install the phone app: {e}"))?;
+            }
+            None if installed.is_none() => return Err("Install the PhoneBridge app on your phone first.".into()),
+            None => {}
+        }
     }
+    state.lock().unwrap().phone_version = adb::installed_version(&serial);
 
     adb::keep_alive(&serial);
 

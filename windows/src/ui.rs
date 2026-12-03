@@ -64,9 +64,9 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.sample_rates();
         let phase = self.ctl.phase();
-        let (phone, ip) = {
+        let (phone, ip, phone_ver) = {
             let s = self.ctl.state.lock().unwrap();
-            (s.phone.clone(), s.public_ip.clone())
+            (s.phone.clone(), s.public_ip.clone(), s.phone_version.clone())
         };
         let t = ctx.input(|i| i.time) as f32;
 
@@ -77,6 +77,12 @@ impl eframe::App for App {
                     ui.add_space(6.0);
                     ui.label(RichText::new("PhoneBridge").size(20.0).strong().color(TEXT));
                     ui.label(RichText::new("Your phone's internet, after its VPN").size(12.5).color(MUTED));
+                    let (ver, ver_color) = match &phone_ver {
+                        Some(p) if p == crate::VERSION => (format!("v{}  ·  phone app v{p}", crate::VERSION), MUTED),
+                        Some(p) => (format!("v{}  ·  phone app v{p}  (versions differ!)", crate::VERSION), ERROR),
+                        None => (format!("v{}", crate::VERSION), MUTED),
+                    };
+                    ui.label(RichText::new(ver).size(11.0).color(ver_color));
                     ui.add_space(34.0);
 
                     // ---- the button ----
