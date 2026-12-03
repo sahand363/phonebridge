@@ -10,6 +10,12 @@ on:
 permissions:
   contents: write
 
+# One version for both apps: the tag (v1.2.3 -> 1.2.3) or 0.1.<run number>.
+# The Windows app shows it and updates the phone app when they differ.
+env:
+  PB_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('0.1.{0}', github.run_number) }}
+  PB_BUILD: ${{ github.run_number }}
+
 jobs:
   android:
     runs-on: ubuntu-latest
