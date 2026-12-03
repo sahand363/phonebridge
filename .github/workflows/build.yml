@@ -32,11 +32,11 @@ jobs:
         working-directory: android
         run: gradle --no-daemon assembleRelease
       - name: Rename APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk PhoneBridge.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk PolNet.apk
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: PhoneBridge.apk
+          path: PolNet.apk
 
   windows:
     needs: android
@@ -59,10 +59,10 @@ jobs:
       - name: Package (exe + wintun + adb + apk)
         shell: pwsh
         run: |
-          $dist = "dist/PhoneBridge"
+          $dist = "dist/PolNet"
           New-Item -ItemType Directory -Force "$dist/adb" | Out-Null
-          Copy-Item windows/target/release/PhoneBridge.exe $dist/
-          Copy-Item PhoneBridge.apk $dist/
+          Copy-Item windows/target/release/PolNet.exe $dist/
+          Copy-Item PolNet.apk $dist/
 
           Invoke-WebRequest https://www.wintun.net/builds/wintun-0.14.1.zip -OutFile wintun.zip
           Expand-Archive wintun.zip -DestinationPath wintun
@@ -72,15 +72,15 @@ jobs:
           Expand-Archive pt.zip -DestinationPath pt
           Copy-Item pt/platform-tools/adb.exe, pt/platform-tools/AdbWinApi.dll, pt/platform-tools/AdbWinUsbApi.dll "$dist/adb/"
 
-          Compress-Archive -Path $dist -DestinationPath dist/PhoneBridge-windows-x64.zip
+          Compress-Archive -Path $dist -DestinationPath dist/PolNet-windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: PhoneBridge-windows-x64
-          path: dist/PhoneBridge-windows-x64.zip
+          name: PolNet-windows-x64
+          path: dist/PolNet-windows-x64.zip
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/PhoneBridge-windows-x64.zip
-            PhoneBridge.apk
+            dist/PolNet-windows-x64.zip
+            PolNet.apk
