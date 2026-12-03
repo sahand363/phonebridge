@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.sahfar.phonebridge"
+    namespace = "com.sahand363.polnet"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.sahfar.phonebridge"
+        applicationId = "com.sahand363.polnet"
         minSdk = 24
         targetSdk = 35
         // CI sets PB_VERSION / PB_BUILD so the phone app and the Windows app

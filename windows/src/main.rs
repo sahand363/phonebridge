@@ -15,7 +15,7 @@ pub const UDPGW_PORT: u16 = 7300;
 /// App version, the same string the phone app shows (set by CI).
 pub const VERSION: &str = env!("PB_VERSION");
 /// Name of the Wintun adapter.
-pub const ADAPTER: &str = "PhoneBridge";
+pub const ADAPTER: &str = "PolNet";
 
 fn main() -> eframe::Result<()> {
     // wintun.dll and adb\ live next to the exe; an elevated start can begin
@@ -30,10 +30,10 @@ fn main() -> eframe::Result<()> {
     std::thread::spawn(adb::kill_server);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(format!("PhoneBridge {VERSION}"))
+            .with_title(format!("PolNet {VERSION}"))
             .with_inner_size([360.0, 540.0])
             .with_min_inner_size([320.0, 480.0]),
         ..Default::default()
     };
-    eframe::run_native("PhoneBridge", options, Box::new(|cc| Ok(Box::new(ui::App::new(cc)))))
+    eframe::run_native("PolNet", options, Box::new(|cc| Ok(Box::new(ui::App::new(cc)))))
 }

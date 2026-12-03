@@ -1,13 +1,13 @@
 [package]
-name = "phonebridge"
+name = "polnet"
 version = "0.1.0"
 edition = "2021"
-description = "PhoneBridge for Windows: one button to use your Android phone's internet (after its VPN) over USB."
+description = "PolNet for Windows: one button to use your Android phone's internet (after its VPN) over USB."
 license = "MIT"
-repository = "https://github.com/sahand363/phonebridge"
+repository = "https://github.com/sahand363/polnet-android-to-pc"
 
 [[bin]]
-name = "PhoneBridge"
+name = "PolNet"
 path = "src/main.rs"
 
 [dependencies]

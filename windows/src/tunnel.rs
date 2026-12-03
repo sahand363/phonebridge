@@ -77,7 +77,7 @@ impl Tunnel {
         for _ in 0..60 {
             if let Ok(msg) = tunnel.exited.try_recv() {
                 tunnel.stop();
-                return Err(format!("Could not create the network adapter: {msg}. Is wintun.dll next to PhoneBridge.exe?"));
+                return Err(format!("Could not create the network adapter: {msg}. Is wintun.dll next to PolNet.exe?"));
             }
             if netsh(&["interface", "ipv4", "set", "interface", crate::ADAPTER, "metric=1"]).is_ok() {
                 ready = true;

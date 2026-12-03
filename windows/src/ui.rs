@@ -75,7 +75,7 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(6.0);
-                    ui.label(RichText::new("PhoneBridge").size(20.0).strong().color(TEXT));
+                    ui.label(RichText::new("PolNet").size(20.0).strong().color(TEXT));
                     ui.label(RichText::new("Your phone's internet, after its VPN").size(12.5).color(MUTED));
                     let (ver, ver_color) = match &phone_ver {
                         Some(p) if p == crate::VERSION => (format!("v{}  ·  phone app v{p}", crate::VERSION), MUTED),

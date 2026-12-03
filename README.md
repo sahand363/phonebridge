@@ -1,20 +1,20 @@
-# PhoneBridge
+# PolNet
 
-[![build](https://github.com/sahand363/phonebridge/actions/workflows/build.yml/badge.svg)](https://github.com/sahand363/phonebridge/actions/workflows/build.yml) · [Releases](https://github.com/sahand363/phonebridge/releases)
+[![build](https://github.com/sahand363/polnet-android-to-pc/actions/workflows/build.yml/badge.svg)](https://github.com/sahand363/polnet-android-to-pc/actions/workflows/build.yml) · [Releases](https://github.com/sahand363/polnet-android-to-pc/releases)
 
 Use your Android phone's internet on a Windows PC over a USB cable, **after
 the phone's VPN**. If the phone runs v2rayNG, WireGuard, OpenVPN or any
 other VPN app, the PC gets the same free internet. Nothing needs root.
 
 ```
-PC apps ─▶ Wintun "PhoneBridge" ─▶ tun2proxy (SOCKS5 + udpgw)
-        ─▶ adb forward (USB) ─▶ PhoneBridge app (SOCKS5) ─▶ phone VPN ─▶ internet
+PC apps ─▶ Wintun "PolNet" ─▶ tun2proxy (SOCKS5 + udpgw)
+        ─▶ adb forward (USB) ─▶ PolNet app (SOCKS5) ─▶ phone VPN ─▶ internet
 ```
 
 ## Why not plain USB tethering?
 
 Android's built-in USB tethering and hotspot are NAT'd in the kernel and
-**skip the VPN**. PhoneBridge works like PdaNet: the phone app opens every
+**skip the VPN**. PolNet works like PdaNet: the phone app opens every
 connection itself. Those are ordinary app sockets, so Android sends them
 through whatever VPN is active. DNS is resolved on the phone too (virtual
 DNS), so names never leak or get filtered locally.
@@ -22,10 +22,10 @@ DNS), so names never leak or get filtered locally.
 ## Use it
 
 1. **Phone:** turn on Developer options and USB debugging. Install
-   `PhoneBridge.apk`; the Windows app can also install it for you. Connect
+   `PolNet.apk`; the Windows app can also install it for you. Connect
    your VPN.
-2. **PC:** unzip `PhoneBridge-windows-x64.zip` and keep all the files
-   together. Run `PhoneBridge.exe`; it asks for admin rights, which the
+2. **PC:** unzip `PolNet-windows-x64.zip` and keep all the files
+   together. Run `PolNet.exe`; it asks for admin rights, which the
    network adapter needs.
 3. Plug in the phone, accept "Allow USB debugging?" the first time, and
    press **Connect**.
@@ -58,7 +58,7 @@ Wi‑Fi). A SOCKS CONNECT to 127.0.0.1:7300 is the UDP gateway.
 
 GitHub Actions (`.github/workflows/build.yml`) builds the APK on Ubuntu,
 then the exe on Windows. It packages
-`PhoneBridge.exe + wintun.dll + adb\ + PhoneBridge.apk` into one zip, and a
+`PolNet.exe + wintun.dll + adb\ + PolNet.apk` into one zip, and a
 `v*` tag publishes a release.
 
 Local builds:
@@ -76,5 +76,5 @@ Local builds:
   sockets on the phone.
 - Some phones need their OEM USB driver on Windows (Samsung, Xiaomi…) before
   `adb` sees them.
-- A VPN with split tunnelling must not exclude PhoneBridge. The phone app
+- A VPN with split tunnelling must not exclude PolNet. The phone app
   warns you when its traffic isn't on a VPN.

@@ -8,7 +8,7 @@ fn main() {
     #[cfg(windows)]
     {
         let mut res = winres::WindowsResource::new();
-        res.set_manifest_file("PhoneBridge.exe.manifest");
+        res.set_manifest_file("PolNet.exe.manifest");
         if std::path::Path::new("icon.ico").exists() {
             res.set_icon("icon.ico");
         }

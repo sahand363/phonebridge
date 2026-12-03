@@ -6,7 +6,16 @@ use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-pub const PACKAGE: &str = "com.sahfar.phonebridge";
+pub const PACKAGE: &str = "com.sahand363.polnet";
+/// The app's old id (PhoneBridge). Removed on connect: it would hold the
+/// same port 18181.
+pub const OLD_PACKAGE: &str = "com.sahfar.phonebridge";
+
+pub fn remove_old_app(serial: &str) {
+    if run_on(serial, &["shell", "pm", "path", OLD_PACKAGE]).map(|s| s.contains("package:")).unwrap_or(false) {
+        let _ = run_on(serial, &["uninstall", OLD_PACKAGE]);
+    }
+}
 
 fn exe_dir() -> PathBuf {
     std::env::current_exe()
@@ -26,7 +35,7 @@ fn adb_path() -> PathBuf {
 
 /// Path of the phone APK shipped next to the exe, if any.
 pub fn bundled_apk() -> Option<PathBuf> {
-    let p = exe_dir().join("PhoneBridge.apk");
+    let p = exe_dir().join("PolNet.apk");
     p.exists().then_some(p)
 }
 
@@ -48,7 +57,7 @@ fn run_timeout(args: &[&str], timeout: Duration) -> Result<String, String> {
     }
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Could not run adb ({e}). Keep the adb folder next to PhoneBridge.exe."))?;
+        .map_err(|e| format!("Could not run adb ({e}). Keep the adb folder next to PolNet.exe."))?;
     let mut so = child.stdout.take();
     let mut se = child.stderr.take();
     let t_out = std::thread::spawn(move || {
@@ -98,7 +107,7 @@ fn join_quick(t: std::thread::JoinHandle<Vec<u8>>) -> Vec<u8> {
 
 /// Kicks the USB link and restarts the adb server: what unplugging and
 /// re-plugging the cable does by hand. Also clears a stale adb.exe left over
-/// from an earlier PhoneBridge run (closing the app does not stop it).
+/// from an earlier PolNet run (closing the app does not stop it).
 pub fn reset() {
     let _ = run_timeout(&["reconnect"], Duration::from_secs(8));
     let _ = run_timeout(&["reconnect", "offline"], Duration::from_secs(8));

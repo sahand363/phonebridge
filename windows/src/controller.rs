@@ -177,16 +177,17 @@ fn connect_flow(state: &Arc<Mutex<State>>, tunnel: &Arc<Mutex<Option<Tunnel>>>) 
     let model = adb::model(&serial);
     state.lock().unwrap().phone = Some(model.clone());
 
+    adb::remove_old_app(&serial);
     let installed = adb::installed_version(&serial);
     let outdated = installed.as_deref() != Some(crate::VERSION);
     if outdated {
         match adb::bundled_apk() {
             Some(apk) => {
                 let what = if installed.is_some() { "Updating" } else { "Installing" };
-                set(state, Phase::Working(format!("{what} PhoneBridge on {model}…")));
+                set(state, Phase::Working(format!("{what} PolNet on {model}…")));
                 adb::install(&serial, &apk).map_err(|e| format!("Could not install the phone app: {e}"))?;
             }
-            None if installed.is_none() => return Err("Install the PhoneBridge app on your phone first.".into()),
+            None if installed.is_none() => return Err("Install the PolNet app on your phone first.".into()),
             None => {}
         }
     }
@@ -198,7 +199,7 @@ fn connect_flow(state: &Arc<Mutex<State>>, tunnel: &Arc<Mutex<Option<Tunnel>>>) 
     adb::forward(&serial, PHONE_PORT).map_err(|e| format!("adb forward failed: {e}"))?;
 
     if !phone_proxy_ok() {
-        set(state, Phase::Working("Starting PhoneBridge on your phone…".into()));
+        set(state, Phase::Working("Starting PolNet on your phone…".into()));
         adb::start_app(&serial).map_err(|e| format!("Could not open the phone app: {e}"))?;
         let mut ok = false;
         for _ in 0..40 {
@@ -209,7 +210,7 @@ fn connect_flow(state: &Arc<Mutex<State>>, tunnel: &Arc<Mutex<Option<Tunnel>>>) 
             }
         }
         if !ok {
-            return Err("The phone app did not start. Open PhoneBridge on the phone and tap Start.".into());
+            return Err("The phone app did not start. Open PolNet on the phone and tap Start.".into());
         }
     }
 
