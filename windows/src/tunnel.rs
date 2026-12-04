@@ -17,9 +17,19 @@ use std::time::Duration;
 
 use tun2proxy::{ArgDns, Args, CancellationToken, ProxyParameters};
 
-/// Gateway of tun2proxy's adapter (tproxy-config TUN_GATEWAY). Virtual DNS
-/// answers every UDP/53 packet that enters the adapter.
+/// Gateway of tun2proxy's adapter (tproxy-config TUN_GATEWAY). It is also the
+/// adapter's DNS server: tun2proxy rewrites DNS sent to a private address to
+/// DNS_SERVER and carries it as DNS-over-TCP through the phone, so names
+/// resolve to REAL addresses on the phone's VPN (no 198.18.x fake IPs, which
+/// broke apps such as X1 that resolve and pin a server address first).
 const TUN_GATEWAY: &str = "10.0.0.1";
+const DNS_SERVER: [u8; 4] = [1, 1, 1, 1];
+
+/// Interface metric of our adapter. One real 0.0.0.0/0 route (not the 0/1 +
+/// 128/1 split) at a low metric: it beats Wi-Fi/Ethernet (metric 5+), while a
+/// VPN client on top of us (X1/Xray TUN, metric 0) still wins, and Xray's
+/// "autoOutboundsInterface: auto", which only looks at /0 routes, can find us.
+const IF_METRIC: &str = "metric=2";
 
 pub static TX: AtomicU64 = AtomicU64::new(0);
 pub static RX: AtomicU64 = AtomicU64::new(0);
@@ -44,7 +54,8 @@ impl Tunnel {
         let mut args = Args::default();
         args.proxy(proxy);
         args.tun(crate::ADAPTER.to_string());
-        args.dns(ArgDns::Virtual);
+        args.dns(ArgDns::OverTcp);
+        args.dns_addr(std::net::IpAddr::from(DNS_SERVER));
         args.setup(false);
         args.udpgw_server(SocketAddr::from(([127, 0, 0, 1], udpgw_port)));
         args.max_sessions = 4000;
@@ -79,7 +90,7 @@ impl Tunnel {
                 tunnel.stop();
                 return Err(format!("Could not create the network adapter: {msg}. Is wintun.dll next to PolNet.exe?"));
             }
-            if netsh(&["interface", "ipv4", "set", "interface", crate::ADAPTER, "metric=1"]).is_ok() {
+            if netsh(&["interface", "ipv4", "set", "interface", crate::ADAPTER, IF_METRIC, "forwarding=disabled"]).is_ok() {
                 ready = true;
                 break;
             }
@@ -93,9 +104,8 @@ impl Tunnel {
         // and its routes behind; adding them again fails with "The object
         // already exists". Clear them first, and treat "exists" as success.
         remove_routes();
-        let steps: [&[&str]; 3] = [
-            &["interface", "ipv4", "add", "route", "0.0.0.0/1", crate::ADAPTER, TUN_GATEWAY, "metric=1", "store=active"],
-            &["interface", "ipv4", "add", "route", "128.0.0.0/1", crate::ADAPTER, TUN_GATEWAY, "metric=1", "store=active"],
+        let steps: [&[&str]; 2] = [
+            &["interface", "ipv4", "add", "route", "0.0.0.0/0", crate::ADAPTER, TUN_GATEWAY, "metric=1", "store=active"],
             &["interface", "ipv4", "set", "dnsservers", crate::ADAPTER, "static", TUN_GATEWAY, "register=none", "validate=no"],
         ];
         for step in steps {
@@ -148,9 +158,10 @@ impl Drop for Tunnel {
     }
 }
 
-/// Removes our split-default routes if they exist (errors ignored).
+/// Removes our default route, and the 0/1 + 128/1 split routes of older
+/// versions, if they exist (errors ignored).
 pub fn remove_routes() {
-    for prefix in ["0.0.0.0/1", "128.0.0.0/1"] {
+    for prefix in ["0.0.0.0/0", "0.0.0.0/1", "128.0.0.0/1"] {
         let _ = netsh(&["interface", "ipv4", "delete", "route", prefix, crate::ADAPTER, TUN_GATEWAY]);
         let _ = netsh(&["interface", "ipv4", "delete", "route", prefix, crate::ADAPTER]);
     }
